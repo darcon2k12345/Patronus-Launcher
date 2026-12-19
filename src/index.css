@@ -1,0 +1,228 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Source Sans 3";
+  src: url("/fonts/SourceSans3-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Sans 3";
+  src: url("/fonts/SourceSans3-It.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Sans 3";
+  src: url("/fonts/SourceSans3-Semibold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Sans 3";
+  src: url("/fonts/SourceSans3-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("/fonts/SourceSerif4-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("/fonts/SourceSerif4-It.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("/fonts/SourceSerif4-Semibold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("/fonts/SourceSerif4-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("/fonts/SourceSerif4-BoldIt.ttf") format("truetype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: "Source Sans 3", "Inter", system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Compact desktop-publishing scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.35);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.55);
+}
+
+.swatch-none-bg {
+  background-color: #ffffff;
+  background-image: linear-gradient(
+    to top left,
+    transparent calc(50% - 1px),
+    #d93025 calc(50% - 0.5px),
+    #d93025 calc(50% + 0.5px),
+    transparent calc(50% + 1px)
+  );
+}
+
+/* Patronus Launcher animated creative studio backdrop (compositor-only transforms/opacity) */
+@keyframes patronus-orb-design {
+  0%, 100% {
+    transform: translate3d(-6%, -4%, 0) scale(1);
+    opacity: 0.22;
+  }
+  50% {
+    transform: translate3d(8%, 10%, 0) scale(1.14);
+    opacity: 0.32;
+  }
+}
+
+@keyframes patronus-orb-pdf {
+  0%, 100% {
+    transform: translate3d(6%, 8%, 0) scale(1.06);
+    opacity: 0.16;
+  }
+  50% {
+    transform: translate3d(-10%, -6%, 0) scale(0.94);
+    opacity: 0.26;
+  }
+}
+
+@keyframes patronus-orb-photo {
+  0%, 100% {
+    transform: translate3d(0%, 4%, 0) scale(1);
+    opacity: 0.2;
+  }
+  50% {
+    transform: translate3d(-8%, -9%, 0) scale(1.12);
+    opacity: 0.3;
+  }
+}
+
+@keyframes patronus-float-slow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(14px, -18px, 0) rotate(6deg);
+  }
+}
+
+@keyframes patronus-float-reverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-16px, 14px, 0) rotate(-5deg);
+  }
+}
+
+.patronus-orb-design {
+  animation: patronus-orb-design 19s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.patronus-orb-pdf {
+  animation: patronus-orb-pdf 23s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.patronus-orb-photo {
+  animation: patronus-orb-photo 21s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.patronus-float-slow {
+  animation: patronus-float-slow 24s ease-in-out infinite;
+  will-change: transform;
+}
+
+.patronus-float-reverse {
+  animation: patronus-float-reverse 28s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .patronus-orb-design,
+  .patronus-orb-pdf,
+  .patronus-orb-photo,
+  .patronus-float-slow,
+  .patronus-float-reverse {
+    animation: none;
+  }
+}
+
