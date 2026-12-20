@@ -60,7 +60,7 @@ export type SelfUpdateState =
   | { kind: 'failed'; message: string }
   | { kind: 'restarting' };
 
-export const LAUNCHER_VERSION = '0.21.5';
+export const LAUNCHER_VERSION = '0.21.6';
 export const LAUNCHER_ICON_SRC = launcherIconSrc;
 export const DESIGN_ICON_SRC = designIconSrc;
 export const WINDOWS_EXE_NAME = 'patronus-launcher-0.21.4-windows-x64.exe';

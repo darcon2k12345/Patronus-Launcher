@@ -391,7 +391,7 @@ function downloadFile(rawUrl, destPath, onProgress, redirects = 0) {
 
     const req = https.get(
       safeUrl,
-      { headers: { 'User-Agent': 'Patronus-Launcher/0.21.5' } },
+      { headers: { 'User-Agent': 'Patronus-Launcher/0.21.6' } },
       (res) => {
         if (
           res.statusCode &&

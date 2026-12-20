@@ -23,7 +23,8 @@ export interface AuthAndLicenseResult {
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim();
-const LICENSE_TABLE = (import.meta.env.VITE_LICENSE_TABLE ?? 'licenses').trim() || 'licenses';
+const LICENSE_TABLE =
+  (import.meta.env.VITE_LICENSE_TABLE ?? 'patronus_licenses').trim() || 'patronus_licenses';
 const LICENSE_API_URL = (import.meta.env.VITE_LICENSE_API_URL ?? '').trim();
 const WEBSITE_ACCOUNT_URL = (import.meta.env.VITE_WEBSITE_ACCOUNT_URL ?? '').trim();
 
@@ -45,7 +46,7 @@ function isSafeHttpsUrl(raw: string): boolean {
 }
 
 function sanitizeTableName(name: string): string {
-  return /^[a-zA-Z0-9_]+$/.test(name) ? name : 'licenses';
+  return /^[a-zA-Z0-9_]+$/.test(name) ? name : 'patronus_licenses';
 }
 
 export function createEmptyLicenseMap(): LicenseMap {
@@ -93,7 +94,11 @@ function extractAppsFromToken(token: string): SuiteAppId[] {
   const norm = token.toLowerCase().replace(/[\s_-]+/g, '');
   if (
     norm.includes('suite') ||
+    norm === 'creativecloud' ||
+    norm === 'enterprise' ||
+    norm === 'team' ||
     norm === 'all' ||
+    norm === 'allapps' ||
     norm === 'pro' ||
     norm === 'bundle' ||
     norm === 'patronusall' ||
@@ -108,12 +113,29 @@ function extractAppsFromToken(token: string): SuiteAppId[] {
   return matched;
 }
 
+function formatPlanLabel(row: Record<string, unknown>): string {
+  const productCode =
+    typeof row.product_code === 'string' ? row.product_code.toLowerCase().trim() : '';
+  if (productCode === 'enterprise') return 'Enterprise';
+  if (productCode === 'creative_cloud' || productCode === 'all_apps' || productCode === 'suite') {
+    return 'All Apps';
+  }
+  if (productCode === 'singular') return 'Single App';
+
+  return (
+    (typeof row.plan === 'string' && row.plan.trim()) ||
+    (typeof row.tier === 'string' && row.tier.trim()) ||
+    (typeof row.license_type === 'string' && row.license_type.trim()) ||
+    'Licensed'
+  );
+}
+
 /**
- * Normalizes flexible Supabase / website license payloads into per-app entitlements.
+ * Normalizes Supabase (`patronus_licenses`) and custom website license payloads into per-app entitlements.
  * Supports:
- * - Array of license rows: [{ product/app_id/app/plan/sku, status, expires_at }]
- * - Row with `apps` or `entitlements` array: { apps: ['design', 'pdf'], status: 'active' }
- * - Row with boolean columns: { design: true, pdf: true, photo: false }
+ * - `patronus_licenses` rows: { product_code: 'creative_cloud' | 'enterprise' | 'singular', app_code: 'designcraft' | 'pdfcraft' | 'photocraft' | null, status: 'active' }
+ * - Generic license rows: [{ product/app_id/app/plan/sku, status, expires_at }]
+ * - Rows with `apps` or `entitlements` arrays, or boolean columns ({ design: true, pdf: true, photo: false })
  */
 export function parseLicensesPayload(payload: unknown): LicenseMap {
   const map = createEmptyLicenseMap();
@@ -131,11 +153,7 @@ export function parseLicensesPayload(payload: unknown): LicenseMap {
   for (const row of rows) {
     if (!isRowActive(row)) continue;
 
-    const planLabel =
-      (typeof row.plan === 'string' && row.plan.trim()) ||
-      (typeof row.tier === 'string' && row.tier.trim()) ||
-      (typeof row.license_type === 'string' && row.license_type.trim()) ||
-      'Licensed';
+    const planLabel = formatPlanLabel(row);
     const expiresAt =
       (typeof row.expires_at === 'string' && row.expires_at) ||
       (typeof row.current_period_end === 'string' && row.current_period_end) ||
@@ -162,8 +180,19 @@ export function parseLicensesPayload(payload: unknown): LicenseMap {
       }
     }
 
-    // String columns (product, app_id, app, sku, plan, product_id)
-    for (const strKey of ['product', 'app_id', 'app', 'sku', 'product_id', 'plan', 'tier']) {
+    // String columns including patronus_licenses (`product_code`, `app_code`)
+    for (const strKey of [
+      'product_code',
+      'app_code',
+      'product',
+      'product_name',
+      'app_id',
+      'app',
+      'sku',
+      'product_id',
+      'plan',
+      'tier',
+    ]) {
       const val = row[strKey];
       if (typeof val === 'string' && val.trim()) {
         extractAppsFromToken(val).forEach(grant);
