@@ -1,6 +1,8 @@
 {
   "name": "patronus-launcher",
   "version": "0.21.4",
+  "description": "Patronus Creative Suite launcher for Patronus Design, Patronus PDF, and Patronus Photo.",
+  "author": "Patronus",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
