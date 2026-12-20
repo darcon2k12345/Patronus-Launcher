@@ -256,6 +256,17 @@ export function computeLauncherView(
     };
   }
 
+  if (installed === 'installed') {
+    return {
+      installed: 'detected',
+      latest,
+      summary: `Detected on this device · version ${latest} available.`,
+      tone: 'attention',
+      action: 'update',
+      canLaunch: true,
+    };
+  }
+
   if (compareVersions(installed, latest) >= 0) {
     return {
       installed,

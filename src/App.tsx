@@ -35,7 +35,16 @@ import {
   SuiteAppId,
 } from './launcher/types';
 import { PatronusLauncher } from './launcher/PatronusLauncher';
+import { LoginScreen } from './launcher/LoginScreen';
 import { PatronusPdfWorkspace, PatronusPhotoWorkspace } from './launcher/SuiteMiniApps';
+import {
+  AuthAndLicenseResult,
+  createEmptyLicenseMap,
+  fetchUserLicenses,
+  LicenseMap,
+  signOutFromSupabase,
+  UserSession,
+} from './launcher/auth';
 
 const STORAGE_THEME_KEY = 'patronusdesign.brightness';
 const STORAGE_INSTALLED_KEY = 'patronuslauncher.installed.v0214';
@@ -136,6 +145,12 @@ export function App() {
     }
   }, [installedVersions]);
 
+  const [session, setSession] = useState<UserSession | null>(null);
+  const [licenses, setLicenses] = useState<LicenseMap>(createEmptyLicenseMap);
+  const [licenseError, setLicenseError] = useState<string | null>(null);
+  const sessionRef = useRef<UserSession | null>(session);
+  sessionRef.current = session;
+
   const isDesktopHost = typeof window !== 'undefined' && Boolean(window.patronusDesktop);
 
   useEffect(() => {
@@ -159,6 +174,20 @@ export function App() {
       pdf: { ...prev.pdf, loading: true },
       photo: { ...prev.photo, loading: true },
     }));
+
+    const activeSession = sessionRef.current;
+    if (activeSession && !activeSession.previewMode) {
+      void fetchUserLicenses(activeSession)
+        .then((nextLicenses) => {
+          setLicenses(nextLicenses);
+          setLicenseError(null);
+        })
+        .catch((err: unknown) => {
+          setLicenseError(
+            err instanceof Error ? err.message : 'Unable to refresh license entitlements.'
+          );
+        });
+    }
 
     const syncInstalled = window.patronusDesktop
       ? window.patronusDesktop.detectInstalled().then((detected) => {
@@ -217,9 +246,31 @@ export function App() {
     });
   }, []);
 
+  const handleAuthenticated = useCallback(
+    (result: AuthAndLicenseResult) => {
+      setSession(result.session);
+      sessionRef.current = result.session;
+      setLicenses(result.licenses);
+      setLicenseError(null);
+      refreshLauncher(true);
+    },
+    [refreshLauncher]
+  );
+
+  const handleSignOut = useCallback(() => {
+    const current = sessionRef.current;
+    setSession(null);
+    sessionRef.current = null;
+    setLicenses(createEmptyLicenseMap());
+    setLicenseError(null);
+    void signOutFromSupabase(current);
+  }, []);
+
   useEffect(() => {
-    refreshLauncher(false);
-  }, [refreshLauncher]);
+    if (session) {
+      refreshLauncher(false);
+    }
+  }, [session, refreshLauncher]);
 
   const [docs, setDocs] = useState<DocumentModel[]>(() => [createSampleMagazine()]);
   const [activeDocId, setActiveDocId] = useState<string>('doc-sample-quarterly');
@@ -774,6 +825,20 @@ export function App() {
       const release = latestReleases[appId];
       if (!app || !release || launcherWorking) return;
 
+      if (!sessionRef.current || !licenses[appId]?.licensed) {
+        setLauncherRows((prev) => ({
+          ...prev,
+          [appId]: {
+            ...prev[appId],
+            note: {
+              message: `An active license for ${app.name} is required to download or update.`,
+              isError: true,
+            },
+          },
+        }));
+        return;
+      }
+
       const previousVersion = installedRef.current[appId];
       const desktop = window.patronusDesktop;
 
@@ -916,43 +981,60 @@ export function App() {
         setLauncherWorking(false);
       }, 1500);
     },
-    [latestReleases, launcherWorking]
+    [latestReleases, launcherWorking, licenses]
   );
 
-  const handleLaunchApp = useCallback((appId: SuiteAppId) => {
-    const app = MANAGED_APPS.find((a) => a.id === appId);
-    if (!app) return;
+  const handleLaunchApp = useCallback(
+    (appId: SuiteAppId) => {
+      const app = MANAGED_APPS.find((a) => a.id === appId);
+      if (!app) return;
 
-    const desktop = window.patronusDesktop;
-    if (desktop) {
-      void desktop.launchApp(appId).then((res) => {
+      if (!sessionRef.current || !licenses[appId]?.licensed) {
         setLauncherRows((prev) => ({
           ...prev,
           [appId]: {
             ...prev[appId],
-            note: res.ok
-              ? { message: `Started ${app.name}.`, isError: false }
-              : { message: res.error || `Couldn't start ${app.name}.`, isError: true },
+            note: {
+              message: `An active license for ${app.name} is required to open this app.`,
+              isError: true,
+            },
           },
         }));
-      });
-      return;
-    }
+        return;
+      }
 
-    setLauncherRows((prev) => ({
-      ...prev,
-      [appId]: {
-        ...prev[appId],
-        note: {
-          message:
-            appId === 'design'
-              ? `Started ${app.name}.`
-              : `Downloading latest ${app.name} Windows installer.`,
-          isError: false,
+      const desktop = window.patronusDesktop;
+      if (desktop) {
+        void desktop.launchApp(appId).then((res) => {
+          setLauncherRows((prev) => ({
+            ...prev,
+            [appId]: {
+              ...prev[appId],
+              note: res.ok
+                ? { message: `Started ${app.name}.`, isError: false }
+                : { message: res.error || `Couldn't start ${app.name}.`, isError: true },
+            },
+          }));
+        });
+        return;
+      }
+
+      setLauncherRows((prev) => ({
+        ...prev,
+        [appId]: {
+          ...prev[appId],
+          note: {
+            message:
+              appId === 'design'
+                ? `Started ${app.name}.`
+                : `Downloading latest ${app.name} Windows installer.`,
+            isError: false,
+          },
         },
-      },
-    }));
-  }, []);
+      }));
+    },
+    [licenses]
+  );
 
   const handleReturnToLauncher = useCallback(() => {
     if (window.location.hash) {
@@ -1006,8 +1088,14 @@ export function App() {
   const unitsOrder: Unit[] = ['picas', 'pt', 'in', 'mm'];
 
   if (activeWorkspace === 'launcher') {
+    if (!session) {
+      return <LoginScreen onAuthenticated={handleAuthenticated} />;
+    }
     return (
       <PatronusLauncher
+        session={session}
+        licenses={licenses}
+        licenseError={licenseError}
         rows={launcherRows}
         releases={latestReleases}
         selfState={selfUpdateState}
@@ -1017,6 +1105,7 @@ export function App() {
         onInstallOrUpdate={handleLauncherInstallOrUpdate}
         onLaunch={handleLaunchApp}
         onUpdateSelf={handleSelfUpdate}
+        onSignOut={handleSignOut}
       />
     );
   }

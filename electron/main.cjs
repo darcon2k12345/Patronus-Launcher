@@ -8,17 +8,26 @@ const { spawn, execFile } = require('child_process');
 const APP_SPECS = {
   design: {
     name: 'Patronus Design',
+    displayNames: ['Patronus Design', 'DesignCraft'],
     exeNames: ['patronusdesign.exe', 'designcraft.exe'],
+    macApps: ['Patronus Design.app', 'DesignCraft.app'],
+    linuxBins: ['patronusdesign', 'designcraft'],
     programDirs: ['Patronus Design', 'DesignCraft'],
   },
   pdf: {
     name: 'Patronus PDF',
+    displayNames: ['Patronus PDF', 'PdfCraft', 'PrintCraft'],
     exeNames: ['patronuspdf.exe', 'pdfcraft.exe', 'printcraft.exe'],
+    macApps: ['Patronus PDF.app', 'PdfCraft.app', 'PrintCraft.app'],
+    linuxBins: ['patronuspdf', 'pdfcraft', 'printcraft'],
     programDirs: ['Patronus PDF', 'PdfCraft', 'PrintCraft'],
   },
   photo: {
     name: 'Patronus Photo',
+    displayNames: ['Patronus Photo', 'PhotoCraft'],
     exeNames: ['patronusphoto.exe', 'photocraft.exe'],
+    macApps: ['Patronus Photo.app', 'PhotoCraft.app'],
+    linuxBins: ['patronusphoto', 'photocraft'],
     programDirs: ['Patronus Photo', 'PhotoCraft'],
   },
 };
@@ -31,28 +40,45 @@ const ALLOWED_DOWNLOAD_HOSTS = new Set([
 ]);
 
 function getPatronusRoot() {
-  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-  return path.join(localAppData, 'Patronus');
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(localAppData, 'Patronus');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Patronus');
+  }
+  return path.join(os.homedir(), '.local', 'share', 'patronus');
 }
 
 function getManifestPath() {
   return path.join(getPatronusRoot(), 'launcher-manifest.json');
 }
 
-function readManifest() {
+function readJsonSafe(filePath) {
   try {
-    const raw = fs.readFileSync(getManifestPath(), 'utf8');
+    const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
-    return {};
+    return null;
   }
+}
+
+function readManifest() {
+  return readJsonSafe(getManifestPath()) || {};
 }
 
 function writeManifest(manifest) {
   const root = getPatronusRoot();
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(getManifestPath(), JSON.stringify(manifest, null, 2), 'utf8');
+}
+
+function normalizeVersion(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/^v/i, '');
+  const match = trimmed.match(/\d+\.\d+(?:\.\d+)?/);
+  return match ? match[0] : null;
 }
 
 function findExeRecursive(dir, targetNamesLower, depth = 0) {
@@ -77,40 +103,262 @@ function findExeRecursive(dir, targetNamesLower, depth = 0) {
   return null;
 }
 
-function locateAppExecutable(appId) {
+/**
+ * Queries Windows Uninstall registry hives (HKCU + HKLM 64-bit & 32-bit) in a single
+ * PowerShell call to detect apps installed via MSI/NSIS prior to this launcher.
+ */
+function queryWindowsRegistryInstalls() {
+  if (process.platform !== 'win32') return Promise.resolve([]);
+  return new Promise((resolve) => {
+    const script = [
+      '$paths = @(',
+      '  "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*",',
+      '  "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*",',
+      '  "HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*"',
+      ')',
+      '$items = foreach ($p in $paths) {',
+      '  Get-ItemProperty -Path $p -ErrorAction SilentlyContinue | Where-Object {',
+      '    $_.DisplayName -and ($_.DisplayName -match "Patronus|DesignCraft|PdfCraft|PrintCraft|PhotoCraft")',
+      '  } | Select-Object DisplayName, DisplayVersion, InstallLocation, DisplayIcon',
+      '}',
+      'if ($items) { @($items) | ConvertTo-Json -Compress } else { "[]" }',
+    ].join('; ');
+
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { timeout: 6000 },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve([]);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(stdout.trim());
+          resolve(Array.isArray(parsed) ? parsed : [parsed]);
+        } catch {
+          resolve([]);
+        }
+      }
+    );
+  });
+}
+
+/** Reads the embedded PE ProductVersion/FileVersion from a Windows .exe safely via env var. */
+function readWindowsExeVersion(exePath) {
+  if (process.platform !== 'win32' || !exePath || !fs.existsSync(exePath)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '$v = (Get-Item -LiteralPath $env:PATRONUS_EXE -ErrorAction SilentlyContinue).VersionInfo; if ($v.ProductVersion) { $v.ProductVersion } elseif ($v.FileVersion) { $v.FileVersion }',
+      ],
+      {
+        timeout: 4000,
+        env: { ...process.env, PATRONUS_EXE: exePath },
+      },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve(null);
+          return;
+        }
+        resolve(normalizeVersion(stdout));
+      }
+    );
+  });
+}
+
+/** Reads CFBundleShortVersionString from a macOS .app bundle's Info.plist. */
+function readMacAppVersion(appBundlePath) {
+  try {
+    const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
+    if (!fs.existsSync(plistPath)) return null;
+    const xml = fs.readFileSync(plistPath, 'utf8');
+    const match = xml.match(
+      /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/i
+    );
+    return match ? normalizeVersion(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Checks for the official Rust patronus-launcher manifest on Windows for prior installs. */
+function readLegacyRustLauncherManifest() {
+  if (process.platform !== 'win32') return {};
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const roamingAppData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  const candidates = [
+    path.join(localAppData, 'patronus-launcher', 'manifest.json'),
+    path.join(roamingAppData, 'patronus-launcher', 'manifest.json'),
+    path.join(localAppData, 'Patronus', 'manifest.json'),
+  ];
+  for (const p of candidates) {
+    const data = readJsonSafe(p);
+    if (data && data.apps && typeof data.apps === 'object') {
+      return data.apps;
+    }
+  }
+  return {};
+}
+
+function buildWindowsCandidateFolders(appId, spec) {
+  const folders = [];
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const programRoots = [];
+  for (const envKey of ['ProgramW6432', 'ProgramFiles', 'ProgramFiles(x86)']) {
+    const val = process.env[envKey];
+    if (val && !programRoots.includes(val)) programRoots.push(val);
+  }
+
+  // Matches official apps/patronus-launcher/src/locate.rs search order (best first)
+  for (const name of spec.programDirs) {
+    folders.push(path.join(localAppData, 'Programs', 'Patronus', name));
+    folders.push(path.join(localAppData, 'Programs', name));
+  }
+  folders.push(path.join(localAppData, 'Patronus', appId));
+  for (const name of spec.programDirs) {
+    folders.push(path.join(localAppData, 'Patronus', name));
+  }
+  for (const root of programRoots) {
+    for (const name of spec.programDirs) {
+      folders.push(path.join(root, 'Patronus', name));
+      folders.push(path.join(root, name));
+    }
+  }
+  return folders;
+}
+
+async function detectAppOnDisk(appId, registryEntries, legacyApps) {
   const spec = APP_SPECS[appId];
   if (!spec) return null;
 
   const manifest = readManifest();
   const recorded = manifest[appId];
+
+  // 1. macOS .app bundle detection
+  if (process.platform === 'darwin') {
+    const roots = ['/Applications', path.join(os.homedir(), 'Applications'), getPatronusRoot()];
+    for (const root of roots) {
+      for (const appName of spec.macApps) {
+        const bundle = path.join(root, appName);
+        if (fs.existsSync(bundle)) {
+          const ver =
+            readMacAppVersion(bundle) ||
+            normalizeVersion(recorded?.version) ||
+            'installed';
+          return { exePath: bundle, version: ver, source: 'autodetected' };
+        }
+      }
+    }
+    return null;
+  }
+
+  // 2. Linux binary detection
+  if (process.platform !== 'win32') {
+    const roots = [
+      path.join(getPatronusRoot(), appId),
+      path.join(os.homedir(), '.local', 'bin'),
+      '/usr/local/bin',
+      '/usr/bin',
+      '/opt/patronus',
+    ];
+    for (const root of roots) {
+      for (const binName of spec.linuxBins) {
+        const binPath = path.join(root, binName);
+        if (fs.existsSync(binPath)) {
+          return {
+            exePath: binPath,
+            version: normalizeVersion(recorded?.version) || 'installed',
+            source: 'autodetected',
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  // 3. Windows detection: Registry Uninstall entries + Manifest + Official locate.rs folders
+  const namesLower = spec.displayNames.map((n) => n.toLowerCase());
+  const regMatch = registryEntries.find((entry) => {
+    const dn = typeof entry?.DisplayName === 'string' ? entry.DisplayName.toLowerCase() : '';
+    return namesLower.some((name) => dn === name || dn.startsWith(name));
+  });
+
+  const regVersion = normalizeVersion(regMatch?.DisplayVersion);
+  let exePath = null;
+
+  // Check recorded manifest path first if still present on disk
   if (recorded && typeof recorded.exePath === 'string' && fs.existsSync(recorded.exePath)) {
-    return { exePath: recorded.exePath, version: recorded.version || null };
+    exePath = recorded.exePath;
   }
 
-  const candidateRoots = [
-    path.join(getPatronusRoot(), appId),
-    ...spec.programDirs.map((d) => path.join(getPatronusRoot(), d)),
-  ];
-
-  if (process.env.LOCALAPPDATA) {
-    for (const d of spec.programDirs) {
-      candidateRoots.push(path.join(process.env.LOCALAPPDATA, 'Programs', d));
+  // Check Windows Registry InstallLocation / DisplayIcon
+  if (!exePath && regMatch) {
+    if (typeof regMatch.InstallLocation === 'string' && regMatch.InstallLocation.trim()) {
+      const cleaned = regMatch.InstallLocation.trim().replace(/^"|"$/g, '');
+      exePath = findExeRecursive(cleaned, spec.exeNames);
     }
-  }
-  if (process.env.ProgramFiles) {
-    for (const d of spec.programDirs) {
-      candidateRoots.push(path.join(process.env.ProgramFiles, d));
-    }
-  }
-
-  for (const root of candidateRoots) {
-    const exePath = findExeRecursive(root, spec.exeNames);
-    if (exePath) {
-      return { exePath, version: recorded?.version || 'installed' };
+    if (!exePath && typeof regMatch.DisplayIcon === 'string' && regMatch.DisplayIcon.trim()) {
+      const iconPath = regMatch.DisplayIcon.split(',')[0].trim().replace(/^"|"$/g, '');
+      if (iconPath.toLowerCase().endsWith('.exe') && fs.existsSync(iconPath)) {
+        exePath = iconPath;
+      }
     }
   }
 
-  return null;
+  // Check legacy Rust launcher manifest entries (patronusdesign / patronuspdf / patronusphoto)
+  const legacyKey = `patronus${appId}`;
+  const legacyEntry = legacyApps[legacyKey];
+  if (!exePath && legacyEntry && typeof legacyEntry.location === 'string') {
+    const loc = legacyEntry.location;
+    if (fs.existsSync(loc)) {
+      exePath = fs.statSync(loc).isFile() ? loc : findExeRecursive(loc, spec.exeNames);
+    }
+  }
+
+  // Search all official MSI + per-user + system-wide + portable folders (locate.rs parity)
+  if (!exePath) {
+    for (const folder of buildWindowsCandidateFolders(appId, spec)) {
+      const found = findExeRecursive(folder, spec.exeNames);
+      if (found) {
+        exePath = found;
+        break;
+      }
+    }
+  }
+
+  if (!exePath && !regMatch) {
+    return null;
+  }
+
+  const exeVersion = exePath ? await readWindowsExeVersion(exePath) : null;
+  const version =
+    regVersion ||
+    exeVersion ||
+    normalizeVersion(legacyEntry?.version) ||
+    normalizeVersion(recorded?.version) ||
+    'installed';
+
+  if (exePath) {
+    manifest[appId] = { version, exePath };
+    try {
+      writeManifest(manifest);
+    } catch {
+      // non-fatal if manifest cannot be written
+    }
+  }
+
+  return {
+    exePath,
+    version,
+    source: regMatch ? 'registry' : 'autodetected',
+  };
 }
 
 function assertAllowedDownloadUrl(rawUrl) {
@@ -257,8 +505,11 @@ function createWindow() {
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
+    if (url.startsWith('https://')) {
       void shell.openExternal(url);
+      return { action: 'deny' };
+    }
+    if (url.startsWith('http://')) {
       return { action: 'deny' };
     }
     return {
@@ -281,10 +532,12 @@ function createWindow() {
   }
 }
 
-ipcMain.handle('patronus:detect-installed', () => {
+ipcMain.handle('patronus:detect-installed', async () => {
+  const registryEntries = await queryWindowsRegistryInstalls();
+  const legacyApps = readLegacyRustLauncherManifest();
   const result = {};
   for (const appId of Object.keys(APP_SPECS)) {
-    const found = locateAppExecutable(appId);
+    const found = await detectAppOnDisk(appId, registryEntries, legacyApps);
     result[appId] = found ? found.version : null;
   }
   return result;
@@ -329,7 +582,9 @@ ipcMain.handle('patronus:install-app', async (event, payload) => {
     if (safeName.toLowerCase().endsWith('.msi')) {
       sendProgress('Waiting for the Windows installer…', null);
       await runMsiWindows(tmpFile);
-      const located = locateAppExecutable(appId);
+      const registryEntries = await queryWindowsRegistryInstalls();
+      const legacyApps = readLegacyRustLauncherManifest();
+      const located = await detectAppOnDisk(appId, registryEntries, legacyApps);
       const manifest = readManifest();
       manifest[appId] = { version, exePath: located?.exePath || null };
       writeManifest(manifest);
@@ -346,11 +601,13 @@ ipcMain.handle('patronus:install-app', async (event, payload) => {
   }
 });
 
-ipcMain.handle('patronus:launch-app', (_event, appId) => {
+ipcMain.handle('patronus:launch-app', async (_event, appId) => {
   const spec = APP_SPECS[appId];
   if (!spec) return { ok: false, error: `Unknown app: ${String(appId)}` };
 
-  const located = locateAppExecutable(appId);
+  const registryEntries = await queryWindowsRegistryInstalls();
+  const legacyApps = readLegacyRustLauncherManifest();
+  const located = await detectAppOnDisk(appId, registryEntries, legacyApps);
   if (!located || !located.exePath || !fs.existsSync(located.exePath)) {
     return {
       ok: false,
@@ -359,6 +616,15 @@ ipcMain.handle('patronus:launch-app', (_event, appId) => {
   }
 
   try {
+    if (process.platform === 'darwin' && located.exePath.endsWith('.app')) {
+      const child = spawn('open', ['-a', located.exePath], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+      return { ok: true, exePath: located.exePath };
+    }
+
     const child = spawn(located.exePath, [], {
       cwd: path.dirname(located.exePath),
       detached: true,

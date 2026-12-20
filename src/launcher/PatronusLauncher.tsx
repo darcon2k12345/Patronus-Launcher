@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Download,
   Loader2,
+  Lock,
+  LogOut,
   RefreshCw,
 } from 'lucide-react';
 import {
@@ -19,8 +21,12 @@ import {
   SelfUpdateState,
   SuiteAppId,
 } from './types';
+import { getWebsiteAccountUrl, LicenseMap, UserSession } from './auth';
 
 interface PatronusLauncherProps {
+  session: UserSession;
+  licenses: LicenseMap;
+  licenseError: string | null;
   rows: Record<SuiteAppId, LauncherRowState>;
   releases: Record<SuiteAppId, LatestReleaseInfo | null>;
   selfState: SelfUpdateState;
@@ -30,6 +36,7 @@ interface PatronusLauncherProps {
   onInstallOrUpdate: (appId: SuiteAppId) => void;
   onLaunch: (appId: SuiteAppId) => void;
   onUpdateSelf: () => void;
+  onSignOut: () => void;
 }
 
 const DISPLAY_FONT = "'Plus Jakarta Sans', 'Source Sans 3', system-ui, -apple-system, sans-serif";
@@ -37,6 +44,9 @@ const BODY_FONT = "'Source Sans 3', system-ui, -apple-system, sans-serif";
 const MONO_FONT = "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace";
 
 export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
+  session,
+  licenses,
+  licenseError,
   rows,
   releases,
   selfState,
@@ -46,8 +56,10 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
   onInstallOrUpdate,
   onLaunch,
   onUpdateSelf,
+  onSignOut,
 }) => {
   const spotlightRef = useRef<HTMLDivElement | null>(null);
+  const accountUrl = getWebsiteAccountUrl();
   const anyLoading = MANAGED_APPS.some((app) => rows[app.id]?.loading);
   const busy = working || anyLoading;
 
@@ -55,9 +67,10 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
     const v = rows[app.id]?.view;
     return Boolean(v && v.ok && v.value.installed !== null);
   }).length;
+  const licensedCount = MANAGED_APPS.filter((app) => licenses[app.id]?.licensed).length;
   const updatesCount = MANAGED_APPS.filter((app) => {
     const v = rows[app.id]?.view;
-    return Boolean(v && v.ok && v.value.action === 'update');
+    return Boolean(licenses[app.id]?.licensed && v && v.ok && v.value.action === 'update');
   }).length;
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -218,7 +231,7 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
+          <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-center">
             <button
               type="button"
               disabled={busy}
@@ -238,7 +251,34 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
               }}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${anyLoading ? 'animate-spin' : ''}`} />
-              <span>{anyLoading ? 'Checking…' : 'Refresh'}</span>
+              <span>{anyLoading ? 'Scanning…' : 'Refresh'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={working}
+              onClick={onSignOut}
+              title={`Sign out (${session.email})`}
+              className="h-[38px] px-3.5 rounded-[9px] text-[13px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+              style={{
+                backgroundColor: 'transparent',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                color: '#a3aab8',
+                fontFamily: DISPLAY_FONT,
+              }}
+              onMouseEnter={(e) => {
+                if (!working) {
+                  e.currentTarget.style.backgroundColor = '#1d2028';
+                  e.currentTarget.style.color = '#f2f4f8';
+                }
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = 'transparent';
+                e.currentTarget.style.color = '#a3aab8';
+              }}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign out</span>
             </button>
           </div>
         </header>
@@ -261,8 +301,14 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
             </span>
             <span style={{ fontVariantNumeric: 'tabular-nums' }}>
               {anyLoading
-                ? 'Checking latest versions…'
+                ? 'Scanning installed apps & latest releases…'
                 : `${installedCount} of ${MANAGED_APPS.length} installed`}
+            </span>
+            <span aria-hidden="true" style={{ color: '#454b57' }}>
+              ·
+            </span>
+            <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {licensedCount} of {MANAGED_APPS.length} licensed
             </span>
             {!anyLoading && updatesCount > 0 && (
               <>
@@ -275,13 +321,35 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
               </>
             )}
           </div>
-          <span
-            className="text-[12px]"
-            style={{ fontFamily: MONO_FONT, fontVariantNumeric: 'tabular-nums', color: '#6e7685' }}
-          >
-            v{LAUNCHER_VERSION}
-          </span>
+          <div className="flex items-center gap-2.5 text-[12px]">
+            <span className="truncate max-w-[220px]" style={{ color: '#a5adbc' }}>
+              {session.email}
+            </span>
+            <span aria-hidden="true" style={{ color: '#454b57' }}>
+              ·
+            </span>
+            <span
+              style={{ fontFamily: MONO_FONT, fontVariantNumeric: 'tabular-nums', color: '#6e7685' }}
+            >
+              v{LAUNCHER_VERSION}
+            </span>
+          </div>
         </div>
+
+        {/* License warning notice if verification failed */}
+        {licenseError && (
+          <div
+            className="px-6 py-3.5 sm:px-8 flex items-center gap-2 text-[13px]"
+            style={{
+              backgroundColor: 'rgba(242, 100, 100, 0.07)',
+              borderBottom: '1px solid rgba(242, 100, 100, 0.18)',
+              color: LAUNCHER_COLORS.bad,
+            }}
+          >
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{licenseError}</span>
+          </div>
+        )}
 
         {/* Optional self-update notice */}
         {selfState.kind !== 'unknown' && (
@@ -355,13 +423,15 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
           {MANAGED_APPS.map((app) => {
             const row = rows[app.id];
             const view = row?.view && row.view.ok ? row.view.value : null;
+            const appLicense = licenses[app.id];
+            const isLicensed = Boolean(appLicense?.licensed);
             const primaryLabel =
-              view?.action === 'install'
+              isLicensed && view?.action === 'install'
                 ? 'Install'
-                : view?.action === 'update'
+                : isLicensed && view?.action === 'update'
                 ? 'Update'
                 : null;
-            const isPrimaryOpen = Boolean(view?.canLaunch && !primaryLabel);
+            const isPrimaryOpen = Boolean(isLicensed && view?.canLaunch && !primaryLabel);
 
             return (
               <section
@@ -435,28 +505,38 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
                         {view && (
                           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                             {/* Semantic status with icon + label (no hue-only signaling) */}
-                            <span
-                              className="inline-flex items-center gap-1.5 font-medium"
-                              style={{
-                                color:
-                                  view.tone === 'good'
-                                    ? LAUNCHER_COLORS.good
-                                    : view.tone === 'attention'
-                                    ? LAUNCHER_COLORS.attention
-                                    : '#c5cbd6',
-                              }}
-                            >
-                              {view.tone === 'good' && (
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                              {view.tone === 'attention' && view.action === 'update' && (
-                                <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                              {view.tone === 'attention' && view.action === 'install' && (
-                                <Download className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                              <span>{view.summary}</span>
-                            </span>
+                            {!isLicensed ? (
+                              <span
+                                className="inline-flex items-center gap-1.5 font-medium"
+                                style={{ color: '#9aa2b0' }}
+                              >
+                                <Lock className="w-3.5 h-3.5 shrink-0" />
+                                <span>No active license</span>
+                              </span>
+                            ) : (
+                              <span
+                                className="inline-flex items-center gap-1.5 font-medium"
+                                style={{
+                                  color:
+                                    view.tone === 'good'
+                                      ? LAUNCHER_COLORS.good
+                                      : view.tone === 'attention'
+                                      ? LAUNCHER_COLORS.attention
+                                      : '#c5cbd6',
+                                }}
+                              >
+                                {view.tone === 'good' && (
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                )}
+                                {view.tone === 'attention' && view.action === 'update' && (
+                                  <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                                )}
+                                {view.tone === 'attention' && view.action === 'install' && (
+                                  <Download className="w-3.5 h-3.5 shrink-0" />
+                                )}
+                                <span>{view.summary}</span>
+                              </span>
+                            )}
 
                             <span aria-hidden="true" style={{ color: '#454b57' }}>
                               ·
@@ -523,7 +603,40 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
 
                   {/* Right: Action Controls */}
                   <div className="flex items-center gap-2.5 shrink-0 sm:self-center pl-[70px] sm:pl-0">
-                    {view?.canLaunch &&
+                    {!isLicensed && (
+                      accountUrl ? (
+                        <a
+                          href={accountUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="h-[38px] px-4 rounded-[9px] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                          style={{
+                            backgroundColor: '#1f232c',
+                            border: '1px solid rgba(255, 255, 255, 0.1)',
+                            color: '#d4dae4',
+                            fontFamily: DISPLAY_FONT,
+                          }}
+                        >
+                          <Lock className="w-3.5 h-3.5 opacity-75" />
+                          <span>Get license</span>
+                        </a>
+                      ) : (
+                        <span
+                          className="h-[38px] px-4 rounded-[9px] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                          style={{
+                            backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                            border: '1px solid rgba(255, 255, 255, 0.07)',
+                            color: '#88909e',
+                            fontFamily: DISPLAY_FONT,
+                          }}
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>License required</span>
+                        </span>
+                      )
+                    )}
+
+                    {isLicensed && view?.canLaunch &&
                       (isDesktopHost ? (
                         <button
                           type="button"

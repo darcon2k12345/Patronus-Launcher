@@ -26,6 +26,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_LICENSE_TABLE: ${{ secrets.VITE_LICENSE_TABLE }}
+          VITE_LICENSE_API_URL: ${{ secrets.VITE_LICENSE_API_URL }}
+          VITE_WEBSITE_ACCOUNT_URL: ${{ secrets.VITE_WEBSITE_ACCOUNT_URL }}
           RAW_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           RAW_WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           RAW_CSC_LINK: ${{ secrets.CSC_LINK }}
