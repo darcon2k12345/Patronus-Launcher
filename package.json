@@ -1,13 +1,15 @@
 {
-  "name": "patronus-design",
+  "name": "patronus-launcher",
   "version": "0.21.4",
   "private": true,
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "vite build",
     "lint": "tsc --noEmit",
-    "preview": "vite preview --host 0.0.0.0 --port 3000"
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "dist": "vite build && electron-builder --publish always"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
@@ -19,8 +21,33 @@
     "@types/react": "^19.1.4",
     "@types/react-dom": "^19.1.5",
     "@vitejs/plugin-react": "^4.5.0",
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12",
     "tailwindcss": "^4.1.7",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
+  },
+  "build": {
+    "appId": "com.patronusuk.launcher",
+    "productName": "Patronus Launcher",
+    "files": ["dist/**/*", "electron/**/*"],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "artifactName": "Patronus-Launcher-v${version}-Windows-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }],
+      "artifactName": "Patronus-Launcher-v${version}-macOS-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [{ "target": "AppImage", "arch": ["x64"] }],
+      "artifactName": "Patronus-Launcher-v${version}-Linux-${arch}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "darcon2k12345",
+      "repo": "Patronus-Launcher",
+      "releaseType": "release"
+    }
   }
 }
