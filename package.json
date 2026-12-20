@@ -32,14 +32,22 @@
     "productName": "Patronus Launcher",
     "files": ["dist/**/*", "electron/**/*"],
     "win": {
+      "icon": "public/icon.ico",
       "target": [{ "target": "nsis", "arch": ["x64"] }],
       "artifactName": "Patronus-Launcher-v${version}-Windows-${arch}.${ext}"
     },
+    "nsis": {
+      "installerIcon": "public/icon.ico",
+      "uninstallerIcon": "public/icon.ico",
+      "installerHeaderIcon": "public/icon.ico"
+    },
     "mac": {
+      "icon": "public/icon.png",
       "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }],
       "artifactName": "Patronus-Launcher-v${version}-macOS-${arch}.${ext}"
     },
     "linux": {
+      "icon": "public/icon.png",
       "target": [{ "target": "AppImage", "arch": ["x64"] }],
       "artifactName": "Patronus-Launcher-v${version}-Linux-${arch}.${ext}"
     },

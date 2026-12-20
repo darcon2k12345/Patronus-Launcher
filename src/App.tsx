@@ -25,9 +25,12 @@ import {
   fetchLatestGitHubRelease,
   InstalledVersionsMap,
   LatestReleaseInfo,
+  LAUNCHER_ICON_SRC,
   LAUNCHER_VERSION,
   LauncherRowState,
   MANAGED_APPS,
+  pickWindowsReleaseAsset,
+  readWorkspaceFromLocation,
   SelfUpdateState,
   SuiteAppId,
 } from './launcher/types';
@@ -62,7 +65,31 @@ export function App() {
 
   const theme = THEMES[brightness];
 
-  const [activeWorkspace, setActiveWorkspace] = useState<ActiveWorkspace>('launcher');
+  const [activeWorkspace, setActiveWorkspace] = useState<ActiveWorkspace>(() =>
+    readWorkspaceFromLocation()
+  );
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setActiveWorkspace(readWorkspaceFromLocation());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  useEffect(() => {
+    const appMeta = MANAGED_APPS.find((a) => a.id === activeWorkspace);
+    document.title = appMeta ? appMeta.name : 'Patronus Creative Suite';
+    const iconHref = appMeta ? appMeta.iconSrc : LAUNCHER_ICON_SRC;
+    let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'icon';
+      document.head.appendChild(link);
+    }
+    link.type = 'image/png';
+    link.href = iconHref;
+  }, [activeWorkspace]);
   const [installedVersions, setInstalledVersions] = useState<InstalledVersionsMap>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_INSTALLED_KEY);
@@ -109,6 +136,23 @@ export function App() {
     }
   }, [installedVersions]);
 
+  const isDesktopHost = typeof window !== 'undefined' && Boolean(window.patronusDesktop);
+
+  useEffect(() => {
+    const bridge = window.patronusDesktop;
+    if (!bridge) return;
+    const unsubscribe = bridge.onInstallProgress(({ appId, label, fraction }) => {
+      setLauncherRows((prev) => ({
+        ...prev,
+        [appId]: {
+          ...prev[appId],
+          progress: { label, fraction },
+        },
+      }));
+    });
+    return unsubscribe;
+  }, []);
+
   const refreshLauncher = useCallback((forceRefresh = false) => {
     setLauncherRows((prev) => ({
       design: { ...prev.design, loading: true },
@@ -116,51 +160,60 @@ export function App() {
       photo: { ...prev.photo, loading: true },
     }));
 
-    MANAGED_APPS.forEach((app) => {
-      void fetchLatestGitHubRelease(app.repo, forceRefresh)
-        .then((release) => {
-          setLatestReleases((prev) => ({ ...prev, [app.id]: release }));
-          const installed = installedRef.current[app.id];
-          const view = computeLauncherView(app, installed, release);
-          setLauncherRows((prev) => ({
-            ...prev,
-            [app.id]: {
-              ...prev[app.id],
-              loading: false,
-              view: { ok: true, value: view },
-            },
-          }));
-
-          // Mirror check_self() against darcon2k12345/designcraft
-          if (app.id === 'design' && release) {
-            const launcherAsset = release.assets.find(
-              (a) =>
-                a.name.startsWith('patronus-launcher-') &&
-                !a.name.includes('-cli-') &&
-                a.name.endsWith('.exe')
-            );
-            if (launcherAsset && compareVersions(release.version, LAUNCHER_VERSION) > 0) {
-              setSelfUpdateState({
-                kind: 'available',
-                version: release.version,
-                downloadUrl: launcherAsset.browserDownloadUrl,
-              });
-            } else {
-              setSelfUpdateState({ kind: 'unknown' });
-            }
-          }
+    const syncInstalled = window.patronusDesktop
+      ? window.patronusDesktop.detectInstalled().then((detected) => {
+          setInstalledVersions(detected);
+          installedRef.current = detected;
         })
-        .catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : String(err);
-          setLauncherRows((prev) => ({
-            ...prev,
-            [app.id]: {
-              ...prev[app.id],
-              loading: false,
-              view: { ok: false, error: message },
-            },
-          }));
-        });
+      : Promise.resolve();
+
+    void syncInstalled.finally(() => {
+      MANAGED_APPS.forEach((app) => {
+        void fetchLatestGitHubRelease(app.repo, forceRefresh)
+          .then((release) => {
+            setLatestReleases((prev) => ({ ...prev, [app.id]: release }));
+            const installed = installedRef.current[app.id];
+            const view = computeLauncherView(app, installed, release);
+            setLauncherRows((prev) => ({
+              ...prev,
+              [app.id]: {
+                ...prev[app.id],
+                loading: false,
+                view: { ok: true, value: view },
+              },
+            }));
+
+            // Mirror check_self() against darcon2k12345/designcraft
+            if (app.id === 'design' && release) {
+              const launcherAsset = release.assets.find(
+                (a) =>
+                  a.name.startsWith('patronus-launcher-') &&
+                  !a.name.includes('-cli-') &&
+                  a.name.endsWith('.exe')
+              );
+              if (launcherAsset && compareVersions(release.version, LAUNCHER_VERSION) > 0) {
+                setSelfUpdateState({
+                  kind: 'available',
+                  version: release.version,
+                  downloadUrl: launcherAsset.browserDownloadUrl,
+                });
+              } else {
+                setSelfUpdateState({ kind: 'unknown' });
+              }
+            }
+          })
+          .catch((err: unknown) => {
+            const message = err instanceof Error ? err.message : String(err);
+            setLauncherRows((prev) => ({
+              ...prev,
+              [app.id]: {
+                ...prev[app.id],
+                loading: false,
+                view: { ok: false, error: message },
+              },
+            }));
+          });
+      });
     });
   }, []);
 
@@ -722,6 +775,92 @@ export function App() {
       if (!app || !release || launcherWorking) return;
 
       const previousVersion = installedRef.current[appId];
+      const desktop = window.patronusDesktop;
+
+      if (desktop) {
+        const asset = pickWindowsReleaseAsset(app, release, true);
+        if (!asset) {
+          setLauncherRows((prev) => ({
+            ...prev,
+            [appId]: {
+              ...prev[appId],
+              note: {
+                message: `${app.name}: no Windows package was attached to release ${release.version}.`,
+                isError: true,
+              },
+            },
+          }));
+          return;
+        }
+
+        setLauncherWorking(true);
+        setLauncherRows((prev) => ({
+          ...prev,
+          [appId]: {
+            ...prev[appId],
+            note: null,
+            progress: { label: 'Starting…', fraction: null },
+          },
+        }));
+
+        void desktop
+          .installApp({
+            appId,
+            url: asset.browserDownloadUrl,
+            fileName: asset.name,
+            version: release.version,
+          })
+          .then(() => {
+            const nextInstalled = release.version;
+            setInstalledVersions((prev) => {
+              const updated = { ...prev, [appId]: nextInstalled };
+              installedRef.current = updated;
+              return updated;
+            });
+            const updatedView = computeLauncherView(app, nextInstalled, release);
+            const message = previousVersion
+              ? `Updated ${app.name} ${previousVersion} to ${nextInstalled}.`
+              : `Installed ${app.name} ${nextInstalled}.`;
+            setLauncherRows((prev) => ({
+              ...prev,
+              [appId]: {
+                loading: false,
+                view: { ok: true, value: updatedView },
+                progress: null,
+                note: { message, isError: false },
+              },
+            }));
+          })
+          .catch((err: unknown) => {
+            setLauncherRows((prev) => ({
+              ...prev,
+              [appId]: {
+                ...prev[appId],
+                progress: null,
+                note: {
+                  message: err instanceof Error ? err.message : String(err),
+                  isError: true,
+                },
+              },
+            }));
+          })
+          .finally(() => {
+            setLauncherWorking(false);
+          });
+        return;
+      }
+
+      // Browser mode: trigger direct download of the real Windows installer asset from GitHub Releases
+      const browserAsset = pickWindowsReleaseAsset(app, release, false);
+      if (browserAsset?.browserDownloadUrl) {
+        const link = document.createElement('a');
+        link.href = browserAsset.browserDownloadUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.download = browserAsset.name;
+        link.click();
+      }
+
       setLauncherWorking(true);
       setLauncherRows((prev) => ({
         ...prev,
@@ -783,14 +922,43 @@ export function App() {
   const handleLaunchApp = useCallback((appId: SuiteAppId) => {
     const app = MANAGED_APPS.find((a) => a.id === appId);
     if (!app) return;
+
+    const desktop = window.patronusDesktop;
+    if (desktop) {
+      void desktop.launchApp(appId).then((res) => {
+        setLauncherRows((prev) => ({
+          ...prev,
+          [appId]: {
+            ...prev[appId],
+            note: res.ok
+              ? { message: `Started ${app.name}.`, isError: false }
+              : { message: res.error || `Couldn't start ${app.name}.`, isError: true },
+          },
+        }));
+      });
+      return;
+    }
+
     setLauncherRows((prev) => ({
       ...prev,
       [appId]: {
         ...prev[appId],
-        note: { message: `Started ${app.name}.`, isError: false },
+        note: {
+          message:
+            appId === 'design'
+              ? `Started ${app.name}.`
+              : `Downloading latest ${app.name} Windows installer.`,
+          isError: false,
+        },
       },
     }));
-    setActiveWorkspace(appId);
+  }, []);
+
+  const handleReturnToLauncher = useCallback(() => {
+    if (window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    setActiveWorkspace('launcher');
   }, []);
 
   const handleSelfUpdate = useCallback(() => {
@@ -841,8 +1009,10 @@ export function App() {
     return (
       <PatronusLauncher
         rows={launcherRows}
+        releases={latestReleases}
         selfState={selfUpdateState}
         working={launcherWorking}
+        isDesktopHost={isDesktopHost}
         onRefresh={() => refreshLauncher(true)}
         onInstallOrUpdate={handleLauncherInstallOrUpdate}
         onLaunch={handleLaunchApp}
@@ -855,7 +1025,7 @@ export function App() {
     return (
       <PatronusPhotoWorkspace
         theme={theme}
-        onBackToLauncher={() => setActiveWorkspace('launcher')}
+        onBackToLauncher={handleReturnToLauncher}
       />
     );
   }
@@ -864,7 +1034,7 @@ export function App() {
     return (
       <PatronusPdfWorkspace
         theme={theme}
-        onBackToLauncher={() => setActiveWorkspace('launcher')}
+        onBackToLauncher={handleReturnToLauncher}
       />
     );
   }
@@ -903,7 +1073,7 @@ export function App() {
           setEditingTextId(null);
         }}
         onCloseDoc={handleCloseDoc}
-        onBackToLauncher={() => setActiveWorkspace('launcher')}
+        onBackToLauncher={handleReturnToLauncher}
         onShowStartScreen={() => setShowStartScreen(true)}
         onNewDocument={() => setShowNewDialog(true)}
         onOpenSample={handleOpenSample}

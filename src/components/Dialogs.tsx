@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, FilePlus2, FolderOpen, BookOpen, Download, Image as ImageIcon, FileCode2, FileJson } from 'lucide-react';
 import { ThemeTokens } from '../theme';
 import { DocumentModel } from '../model/types';
+import { DESIGN_ICON_SRC } from '../launcher/types';
 
 export interface StartScreenProps {
   theme: ThemeTokens;
@@ -48,7 +49,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         >
           <div className="flex items-center gap-3">
             <img
-              src="/patronusdesign-256.png"
+              src={DESIGN_ICON_SRC}
               alt="Patronus Design"
               className="w-10 h-10 rounded-md shadow"
             />

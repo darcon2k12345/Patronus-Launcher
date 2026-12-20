@@ -1,3 +1,8 @@
+import launcherIconSrc from '../assets/launcher-icons/launcher-256.png';
+import designIconSrc from '../assets/launcher-icons/design-96.png';
+import pdfIconSrc from '../assets/launcher-icons/pdf-96.png';
+import photoIconSrc from '../assets/launcher-icons/photo-96.png';
+
 export type SuiteAppId = 'design' | 'pdf' | 'photo';
 
 export type ActiveWorkspace = 'launcher' | SuiteAppId;
@@ -56,7 +61,8 @@ export type SelfUpdateState =
   | { kind: 'restarting' };
 
 export const LAUNCHER_VERSION = '0.21.4';
-export const LAUNCHER_ICON_SRC = '/launcher-icons/launcher-256.png';
+export const LAUNCHER_ICON_SRC = launcherIconSrc;
+export const DESIGN_ICON_SRC = designIconSrc;
 export const WINDOWS_EXE_NAME = 'patronus-launcher-0.21.4-windows-x64.exe';
 export const WINDOWS_EXE_URL =
   'https://github.com/darcon2k12345/designcraft/releases/download/v0.21.4/patronus-launcher-0.21.4-windows-x64.exe';
@@ -79,7 +85,7 @@ export const MANAGED_APPS: ManagedApp[] = [
     tagline: 'Page layout and publishing',
     repo: 'darcon2k12345/designcraft',
     accent: '#4fc36a',
-    iconSrc: '/launcher-icons/design-96.png',
+    iconSrc: designIconSrc,
   },
   {
     id: 'pdf',
@@ -88,7 +94,7 @@ export const MANAGED_APPS: ManagedApp[] = [
     tagline: 'Reading, organizing and protecting PDFs',
     repo: 'darcon2k12345/pdfcraft',
     accent: '#e04044',
-    iconSrc: '/launcher-icons/pdf-96.png',
+    iconSrc: pdfIconSrc,
   },
   {
     id: 'photo',
@@ -97,9 +103,99 @@ export const MANAGED_APPS: ManagedApp[] = [
     tagline: 'Image editing',
     repo: 'darcon2k12345/photocraft',
     accent: '#3f91df',
-    iconSrc: '/launcher-icons/photo-96.png',
+    iconSrc: photoIconSrc,
   },
 ];
+
+export interface PatronusDesktopBridge {
+  detectInstalled: () => Promise<InstalledVersionsMap>;
+  installApp: (payload: {
+    appId: SuiteAppId;
+    url: string;
+    fileName: string;
+    version: string;
+  }) => Promise<{ ok: boolean; version: string; exePath: string | null }>;
+  launchApp: (appId: SuiteAppId) => Promise<{ ok: boolean; exePath?: string; error?: string }>;
+  onInstallProgress: (
+    callback: (data: { appId: SuiteAppId; label: string; fraction: number | null }) => void
+  ) => () => void;
+}
+
+declare global {
+  interface Window {
+    patronusDesktop?: PatronusDesktopBridge;
+  }
+}
+
+function isSuiteAppId(value: string | null): value is SuiteAppId {
+  return value === 'design' || value === 'pdf' || value === 'photo';
+}
+
+/** Reads `#app=design|pdf|photo` or `?app=design|pdf|photo` from the current URL. */
+export function readWorkspaceFromLocation(): ActiveWorkspace {
+  if (typeof window === 'undefined') return 'launcher';
+  const hashMatch = window.location.hash.match(/^#app=(design|pdf|photo)$/i);
+  if (hashMatch && isSuiteAppId(hashMatch[1].toLowerCase())) {
+    return hashMatch[1].toLowerCase() as SuiteAppId;
+  }
+  const queryApp = new URLSearchParams(window.location.search).get('app')?.toLowerCase() ?? null;
+  if (isSuiteAppId(queryApp)) {
+    return queryApp;
+  }
+  return 'launcher';
+}
+
+/**
+ * Selects the real Windows application package from a repo's GitHub release assets,
+ * ignoring launcher binaries, debug symbols, and checksum files.
+ */
+export function pickWindowsReleaseAsset(
+  app: ManagedApp,
+  release: LatestReleaseInfo | null,
+  preferPortable = false
+): ReleaseAssetInfo | null {
+  if (!release || release.assets.length === 0) return null;
+  const candidates = release.assets.filter((asset) => {
+    const lower = asset.name.toLowerCase();
+    if (lower.startsWith('patronus-launcher')) return false;
+    if (lower.includes('symbols') || lower.includes('sha256')) return false;
+    return lower.includes('windows');
+  });
+
+  const portable = candidates.find((a) => a.name.toLowerCase().endsWith('-portable.zip'));
+  const msi = candidates.find((a) => a.name.toLowerCase().endsWith('.msi'));
+  const exe = candidates.find((a) => a.name.toLowerCase().endsWith('.exe'));
+
+  if (preferPortable) {
+    return portable ?? exe ?? msi ?? null;
+  }
+  return msi ?? exe ?? portable ?? null;
+}
+
+/**
+ * Builds the URL used by the Open button in browser mode:
+ * - Patronus PDF / Patronus Photo -> direct download of the latest Windows executable installer from their GitHub repo
+ * - Patronus Design -> standalone browser workspace window (#app=design)
+ */
+export function getStandaloneAppUrl(
+  app: ManagedApp,
+  release: LatestReleaseInfo | null
+): string {
+  if (app.id === 'pdf' || app.id === 'photo') {
+    const asset = pickWindowsReleaseAsset(app, release, false);
+    if (asset?.browserDownloadUrl) return asset.browserDownloadUrl;
+    return `https://github.com/${app.repo}/releases/latest`;
+  }
+  if (typeof window === 'undefined') return `#app=${app.id}`;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('app');
+    url.hash = `app=${app.id}`;
+    return url.toString();
+  } catch {
+    return `#app=${app.id}`;
+  }
+}
 
 export type InstalledVersionsMap = Record<SuiteAppId, string | null>;
 
@@ -141,7 +237,7 @@ export function computeLauncherView(
     return {
       installed,
       latest: null,
-      summary: `No release has been published on github.com/${app.repo} yet.`,
+      summary: 'No release has been published yet.',
       tone: 'neutral',
       action: 'nothing',
       canLaunch,
@@ -228,9 +324,9 @@ export async function fetchLatestGitHubRelease(
   if (!response.ok) {
     const reason =
       response.status === 403
-        ? 'GitHub API rate limit exceeded (HTTP 403)'
+        ? 'update service rate limit reached (HTTP 403)'
         : `HTTP ${response.status}`;
-    throw new Error(`couldn't look up the latest release of ${repo} (${reason})`);
+    throw new Error(`couldn't check for the latest release (${reason})`);
   }
 
   const data = (await response.json()) as {

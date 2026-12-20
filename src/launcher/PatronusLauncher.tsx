@@ -9,6 +9,8 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {
+  getStandaloneAppUrl,
+  LatestReleaseInfo,
   LAUNCHER_COLORS,
   LAUNCHER_ICON_SRC,
   LAUNCHER_VERSION,
@@ -16,14 +18,14 @@ import {
   MANAGED_APPS,
   SelfUpdateState,
   SuiteAppId,
-  WINDOWS_EXE_NAME,
-  WINDOWS_EXE_URL,
 } from './types';
 
 interface PatronusLauncherProps {
   rows: Record<SuiteAppId, LauncherRowState>;
+  releases: Record<SuiteAppId, LatestReleaseInfo | null>;
   selfState: SelfUpdateState;
   working: boolean;
+  isDesktopHost: boolean;
   onRefresh: () => void;
   onInstallOrUpdate: (appId: SuiteAppId) => void;
   onLaunch: (appId: SuiteAppId) => void;
@@ -36,8 +38,10 @@ const MONO_FONT = "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace";
 
 export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
   rows,
+  releases,
   selfState,
   working,
+  isDesktopHost,
   onRefresh,
   onInstallOrUpdate,
   onLaunch,
@@ -519,42 +523,88 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
 
                   {/* Right: Action Controls */}
                   <div className="flex items-center gap-2.5 shrink-0 sm:self-center pl-[70px] sm:pl-0">
-                    {view?.canLaunch && (
-                      <button
-                        type="button"
-                        disabled={working}
-                        onClick={() => onLaunch(app.id)}
-                        className="h-[38px] px-5 rounded-[9px] text-[13.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
-                        style={
-                          isPrimaryOpen
-                            ? {
-                                backgroundColor: '#f2f4f8',
-                                color: '#0f1116',
-                                fontFamily: DISPLAY_FONT,
-                              }
-                            : {
-                                backgroundColor: '#1f232c',
-                                border: '1px solid rgba(255, 255, 255, 0.1)',
-                                color: '#e8ebf0',
-                                fontFamily: DISPLAY_FONT,
-                              }
-                        }
-                        onMouseEnter={(e) => {
-                          if (working) return;
-                          e.currentTarget.style.backgroundColor = isPrimaryOpen
-                            ? '#ffffff'
-                            : '#292e3a';
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.backgroundColor = isPrimaryOpen
-                            ? '#f2f4f8'
-                            : '#1f232c';
-                        }}
-                      >
-                        <span>Open</span>
-                        <ArrowUpRight className="w-3.5 h-3.5 opacity-75" />
-                      </button>
-                    )}
+                    {view?.canLaunch &&
+                      (isDesktopHost ? (
+                        <button
+                          type="button"
+                          disabled={working}
+                          onClick={() => onLaunch(app.id)}
+                          className="h-[38px] px-5 rounded-[9px] text-[13.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                          style={
+                            isPrimaryOpen
+                              ? {
+                                  backgroundColor: '#f2f4f8',
+                                  color: '#0f1116',
+                                  fontFamily: DISPLAY_FONT,
+                                }
+                              : {
+                                  backgroundColor: '#1f232c',
+                                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                                  color: '#e8ebf0',
+                                  fontFamily: DISPLAY_FONT,
+                                }
+                          }
+                          onMouseEnter={(e) => {
+                            if (working) return;
+                            e.currentTarget.style.backgroundColor = isPrimaryOpen
+                              ? '#ffffff'
+                              : '#292e3a';
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.backgroundColor = isPrimaryOpen
+                              ? '#f2f4f8'
+                              : '#1f232c';
+                          }}
+                        >
+                          <span>Open</span>
+                          <ArrowUpRight className="w-3.5 h-3.5 opacity-75" />
+                        </button>
+                      ) : (
+                        <a
+                          href={getStandaloneAppUrl(app, releases[app.id])}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-disabled={working}
+                          onClick={(e) => {
+                            if (working) {
+                              e.preventDefault();
+                              return;
+                            }
+                            onLaunch(app.id);
+                          }}
+                          className={`h-[38px] px-5 rounded-[9px] text-[13.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 ${
+                            working ? 'opacity-45 pointer-events-none' : 'cursor-pointer'
+                          }`}
+                          style={
+                            isPrimaryOpen
+                              ? {
+                                  backgroundColor: '#f2f4f8',
+                                  color: '#0f1116',
+                                  fontFamily: DISPLAY_FONT,
+                                }
+                              : {
+                                  backgroundColor: '#1f232c',
+                                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                                  color: '#e8ebf0',
+                                  fontFamily: DISPLAY_FONT,
+                                }
+                          }
+                          onMouseEnter={(e) => {
+                            if (working) return;
+                            e.currentTarget.style.backgroundColor = isPrimaryOpen
+                              ? '#ffffff'
+                              : '#292e3a';
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.backgroundColor = isPrimaryOpen
+                              ? '#f2f4f8'
+                              : '#1f232c';
+                          }}
+                        >
+                          <span>Open</span>
+                          <ArrowUpRight className="w-3.5 h-3.5 opacity-75" />
+                        </a>
+                      ))}
 
                     {primaryLabel && (
                       <button
@@ -592,18 +642,8 @@ export const PatronusLauncher: React.FC<PatronusLauncherProps> = ({
             color: '#7c8493',
           }}
         >
-          <span>Patronus Creative Suite · Open launches the in-browser workspace</span>
-          <a
-            href={WINDOWS_EXE_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            download={WINDOWS_EXE_NAME}
-            className="inline-flex items-center gap-1.5 font-medium transition-colors whitespace-nowrap shrink-0 hover:text-white"
-            style={{ color: '#b4bcc9' }}
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download Windows installer (.exe)</span>
-          </a>
+          <span>Patronus Creative Suite</span>
+          <span>Apps open in separate windows</span>
         </footer>
       </main>
     </div>
